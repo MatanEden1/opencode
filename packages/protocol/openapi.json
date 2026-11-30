@@ -19309,6 +19309,15 @@
               "$ref": "#/components/schemas/Tool.FreeformFormat"
             }
           },
+          "toolChoice": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Model.ToolChoiceMode"
+            }
+          },
+          "structuredOutput": {
+            "type": "boolean"
+          },
           "input": {
             "type": "array",
             "items": {
@@ -23515,6 +23524,15 @@
               "$ref": "#/components/schemas/Tool.FreeformFormat"
             }
           },
+          "toolChoice": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Model.ToolChoiceMode"
+            }
+          },
+          "structuredOutput": {
+            "type": "boolean"
+          },
           "input": {
             "type": "array",
             "items": {
@@ -23809,6 +23827,10 @@
         },
         "required": ["base", "id", "faster"],
         "additionalProperties": false
+      },
+      "Model.ToolChoiceMode": {
+        "type": "string",
+        "enum": ["auto", "none", "required", "tool"]
       },
       "Model.Type": {
         "anyOf": [

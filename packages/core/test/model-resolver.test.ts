@@ -27,7 +27,10 @@ interface RequestOptions {
   readonly body?: Info["body"]
   readonly variants?: Info["variants"]
   readonly limit?: Info["limit"]
+  readonly tools?: Info["capabilities"]["tools"]
   readonly freeform?: Info["capabilities"]["freeform"]
+  readonly toolChoice?: Info["capabilities"]["toolChoice"]
+  readonly structuredOutput?: Info["capabilities"]["structuredOutput"]
 }
 
 function model(packageName: string | undefined, options: RequestOptions = {}) {
@@ -43,7 +46,14 @@ function model(packageName: string | undefined, options: RequestOptions = {}) {
     settings: options.settings ?? {},
     headers: options.headers ?? { "x-test": "header" },
     body: options.body ?? { custom_extension: { enabled: true } },
-    capabilities: { tools: true, input: ["text"], output: ["text"], freeform: options.freeform?.slice() },
+    capabilities: {
+      tools: options.tools ?? true,
+      input: ["text"],
+      output: ["text"],
+      freeform: options.freeform?.slice(),
+      toolChoice: options.toolChoice?.slice(),
+      structuredOutput: options.structuredOutput,
+    },
     variants: structuredClone(options.variants ?? []) as Model.MutableInfo["variants"],
     time: { released: 0 },
     cost: [],
@@ -74,6 +84,21 @@ describe("ModelResolver", () => {
         )
       expect(yield* formats(["text", "lark"])).toEqual(["text", "lark"])
       expect(yield* formats()).toEqual([])
+    }),
+  )
+
+  it.effect("forwards tools, toolChoice, and structuredOutput capabilities onto LanguageModel", () =>
+    Effect.gen(function* () {
+      const resolved = yield* ModelResolver.fromCatalogModel(
+        model(Provider.aisdk("@ai-sdk/openai"), {
+          tools: false,
+          toolChoice: ["auto", "none"],
+          structuredOutput: false,
+        }),
+      )
+      expect(resolved.capabilities?.tools?.supported).toBe(false)
+      expect(resolved.capabilities?.tools?.choice).toEqual(["auto", "none"])
+      expect(resolved.capabilities?.structuredOutput).toBe(false)
     }),
   )
 

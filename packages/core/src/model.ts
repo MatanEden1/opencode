@@ -25,6 +25,9 @@ export type ReasoningField = Model.ReasoningField
 export const Compatibility = Model.Compatibility
 export type Compatibility = Model.Compatibility
 
+export const ToolChoiceMode = Model.ToolChoiceMode
+export type ToolChoiceMode = Model.ToolChoiceMode
+
 export const Capabilities = Model.Capabilities
 export type Capabilities = Model.Capabilities
 
@@ -34,6 +37,8 @@ export const mergeCapabilities = (config: Partial<Capabilities>, base: Capabilit
   return {
     tools: config.tools ?? fallback.tools,
     freeform: (config.freeform ?? base?.freeform)?.slice(),
+    toolChoice: (config.toolChoice ?? base?.toolChoice)?.slice(),
+    structuredOutput: config.structuredOutput ?? base?.structuredOutput,
     input: [...(config.input ?? fallback.input)],
     output: [...(config.output ?? fallback.output)],
     temperature: config.temperature ?? base?.temperature,

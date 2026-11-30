@@ -198,6 +198,8 @@ export type ModelMediaInput = "assets" | "state" | "root"
 
 export type ToolFreeformFormat = "text" | "regex" | "lark"
 
+export type ModelToolChoiceMode = "auto" | "none" | "required" | "tool"
+
 export type ModelSpeed = { base: string; id: string; faster: boolean }
 
 export type MoneyUSDPerMillionTokens = number
@@ -767,6 +769,8 @@ export type ProviderCompatibility = {
 export type ModelCapabilities = {
   tools: boolean
   freeform?: Array<ToolFreeformFormat>
+  toolChoice?: Array<ModelToolChoiceMode>
+  structuredOutput?: boolean
   input: Array<string>
   output: Array<string>
   temperature?: boolean
@@ -1093,6 +1097,8 @@ export type UsageLimitsGo = { rolling: UsageLimitsMeter; weekly: UsageLimitsMete
 export type ConfigModelCapabilities = {
   tools?: boolean
   freeform?: Array<ToolFreeformFormat>
+  toolChoice?: Array<ModelToolChoiceMode>
+  structuredOutput?: boolean
   input?: Array<string>
   output?: Array<string>
   temperature?: boolean

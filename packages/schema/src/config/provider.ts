@@ -87,6 +87,8 @@ class ModelConfig extends Schema.Class<ModelConfig>("Config.Model")({
   capabilities: Capabilities.mapFields((fields) => ({
     tools: optional(fields.tools),
     freeform: fields.freeform,
+    toolChoice: fields.toolChoice,
+    structuredOutput: fields.structuredOutput,
     input: optional(fields.input),
     output: optional(fields.output),
     temperature: fields.temperature,

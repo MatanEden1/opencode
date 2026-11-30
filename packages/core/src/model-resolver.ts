@@ -256,8 +256,19 @@ const resolveCatalogModel = Effect.fn("ModelResolver.resolveCatalogModel")(funct
         : runtime.capabilities
       return LanguageModel.update(runtime, {
         provider: resolved.canonical ?? resolved.providerID,
-        // The catalog's freeform formats decide whether the AI package sends a tool as raw text, and with which grammar.
-        capabilities: { ...base, tools: { ...base?.tools, freeform: model.capabilities.freeform ?? [] } },
+        // Forward catalog tool, tool-choice, freeform and structured-output capabilities onto the runtime model.
+        capabilities: {
+          ...base,
+          ...(model.capabilities.structuredOutput !== undefined
+            ? { structuredOutput: model.capabilities.structuredOutput }
+            : {}),
+          tools: {
+            ...base?.tools,
+            supported: model.capabilities.tools,
+            freeform: model.capabilities.freeform ?? [],
+            ...(model.capabilities.toolChoice !== undefined ? { choice: model.capabilities.toolChoice } : {}),
+          },
+        },
         compatibility: resolved.compatibility
           ? Object.assign({}, runtime.compatibility, Struct.omit(resolved.compatibility, CAPABILITY_KEYS))
           : runtime.compatibility,

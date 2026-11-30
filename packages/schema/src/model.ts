@@ -78,11 +78,20 @@ export const Overlays = {
   body: Schema.Record(Schema.String, Schema.Any).pipe(optional),
 }
 
+export const ToolChoiceMode = Schema.Literals(["auto", "none", "required", "tool"]).annotate({
+  identifier: "Model.ToolChoiceMode",
+})
+export type ToolChoiceMode = typeof ToolChoiceMode.Type
+
 export interface Capabilities extends Schema.Schema.Type<typeof Capabilities> {}
 export const Capabilities = Schema.Struct({
   tools: Schema.Boolean,
   /** Freeform tool input formats advertised by the selected API. Absent or empty means JSON tools only. */
   freeform: Schema.Array(FreeformFormat).pipe(optional),
+  /** Tool choice modes accepted by the selected API. Unknown when unset. */
+  toolChoice: Schema.Array(ToolChoiceMode).pipe(optional),
+  /** Whether the model supports native structured output. Unknown when unset. */
+  structuredOutput: Schema.Boolean.pipe(optional),
   input: Schema.Array(Schema.String),
   output: Schema.Array(Schema.String),
   /** Whether the model accepts a sampling temperature. Unknown when unset. */

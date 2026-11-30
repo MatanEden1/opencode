@@ -1383,4 +1383,69 @@ describe("ModelsDevPlugin", () => {
       ])
     }).pipe(Effect.provide(models(path.join(import.meta.dir, "fixtures", "models-dev-reasoning.json")))),
   )
+
+  isolated.effect("decodes structuredOutput and API toolChoice capabilities from models.dev snapshots", () =>
+    Effect.gen(function* () {
+      const catalog = JSON.stringify({
+        acme: {
+          id: "acme",
+          name: "Acme",
+          env: ["ACME_API_KEY"],
+          models: {
+            "auto-only": {
+              id: "auto-only",
+              type: "chat",
+              name: "Auto Only",
+              release_date: "2026-06-01",
+              modalities: { input: ["text"], output: ["text"] },
+              capabilities: {
+                tools: { supported: true },
+                reasoning: { supported: false },
+                structured_output: false,
+              },
+              limit: { context: 128000, output: 8192 },
+              api: {
+                "chat-completions": {
+                  base_url: "https://api.acme.test/v1",
+                  sdk: { opencodeai: "@opencode/ai/providers/openai-compatible" },
+                  capabilities: { tools: { choice: ["auto", "none", "unknown-mode"] } },
+                },
+              },
+            },
+            "no-tools": {
+              id: "no-tools",
+              type: "chat",
+              name: "No Tools",
+              release_date: "2026-06-01",
+              modalities: { input: ["text"], output: ["text"] },
+              capabilities: {
+                tools: { supported: false },
+                reasoning: { supported: false },
+                structured_output: true,
+              },
+              limit: { context: 64000, output: 4096 },
+              api: {
+                "chat-completions": {
+                  base_url: "https://api.acme.test/v1",
+                  sdk: { opencodeai: "@opencode/ai/providers/openai-compatible" },
+                },
+              },
+            },
+          },
+        },
+      })
+      const [snapshot] = yield* ModelsDev.decodeSnapshot(catalog)
+      const byID = new Map(snapshot?.models.map((item) => [item.id, item]))
+      expect(byID.get(Model.ID.make("auto-only"))?.capabilities).toMatchObject({
+        tools: true,
+        structuredOutput: false,
+        toolChoice: ["auto", "none"],
+      })
+      expect(byID.get(Model.ID.make("no-tools"))?.capabilities).toMatchObject({
+        tools: false,
+        structuredOutput: true,
+      })
+      expect(byID.get(Model.ID.make("no-tools"))?.capabilities.toolChoice).toBeUndefined()
+    }),
+  )
 })
