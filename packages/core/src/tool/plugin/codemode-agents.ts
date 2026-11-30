@@ -203,8 +203,9 @@ export const Plugin = {
       const firstMessage = yield* drain(child.id, frame(input.prompt, true))
       const first = yield* recordedOutput(child.id, output)
       if (first !== undefined) return first.value
-      // Smart text fallback: if the worker already answered with valid JSON matching the schema, accept it immediately.
-      const firstText = checkAssistantText(firstMessage, output, false)
+      // Smart text fallback: before reminding, only accept direct raw JSON or a fenced JSON block so stray
+      // code snippets inside a prose answer don't skip the reminder turn.
+      const firstText = checkAssistantText(firstMessage, output, false, false)
       if (Result.isSuccess(firstText)) return firstText.success
       // One reminder: a model that answered in prose usually calls the tool when told.
       const secondMessage = yield* drain(
@@ -213,7 +214,7 @@ export const Plugin = {
       )
       const second = yield* recordedOutput(child.id, output)
       if (second !== undefined) return second.value
-      const secondText = checkAssistantText(secondMessage, output, false)
+      const secondText = checkAssistantText(secondMessage, output, false, true)
       if (Result.isSuccess(secondText)) return secondText.success
       return yield* fail(
         `The agent finished without returning a result that matches the schema (session ${child.id}).`,
@@ -353,8 +354,9 @@ const checkAssistantText = (
   message: SessionMessage.Info | undefined,
   output: CodeModeAgents.Output,
   unwrapped: boolean,
+  balanced = true,
 ) => {
-  const extracted = extractJson(assistantText(message))
+  const extracted = extractJson(assistantText(message), { balanced })
   if (Result.isFailure(extracted)) return Result.fail(`- invalid JSON: ${extracted.failure}`)
   return CodeModeAgents.checkValue(output, extracted.success, unwrapped)
 }

@@ -343,6 +343,25 @@ describe("agent()", () => {
     }),
   )
 
+  e2e.live("reminds a tool-capable child instead of accepting a stray JSON snippet from prose", () =>
+    Effect.gen(function* () {
+      const h = yield* harness()
+      const result = yield* h.run(
+        `return await agent("Find real tags", { agent: "reviewer", schema: { type: "array" } })`,
+        {
+          reviewer: [
+            TestLLM.text("I checked [1, 2, 3] in the fixture and found the real tags.", "prose-with-array"),
+            TestLLM.toolCall("call-real", "structured_output", { value: ["real-tag"] }),
+          ],
+        },
+      )
+      expect(JSON.parse(result)).toEqual(["real-tag"])
+      const child = (yield* h.llm.requests()).filter((request) => request.model.id === "reviewer")
+      expect(child).toHaveLength(2)
+      expect(messageTexts(child[1]!)).toContain("You ended without calling structured_output")
+    }),
+  )
+
   e2e.live("runs prompt-JSON and conversational repair without structured_output for tools: false models", () =>
     Effect.gen(function* () {
       const h = yield* harness({ "no-tools-agent": { tools: false } })
@@ -499,19 +518,18 @@ describe("llm()", () => {
     }),
   )
 
-  e2e.live("auto-downgrades and latches prompt-JSON when a gateway rejects tools at runtime", () =>
+  e2e.live("auto-downgrades and latches prompt-JSON per Location when a gateway rejects tools as unsupported", () =>
     Effect.gen(function* () {
-      const id = `lying-gateway-llm-${crypto.randomUUID()}`
-      const h = yield* harness({ [id]: { tools: true } })
+      const h = yield* harness({ "lying-gateway-llm": { tools: true } })
       const result = yield* h.run(
         [
           'const schema = { type: "object", properties: { n: { type: "integer" } }, required: ["n"], additionalProperties: false }',
-          `const first = await llm("First", { model: "test/${id}", schema })`,
-          `const second = await llm("Second", { model: "test/${id}", schema })`,
+          'const first = await llm("First", { model: "test/lying-gateway-llm", schema })',
+          'const second = await llm("Second", { model: "test/lying-gateway-llm", schema })',
           "return [first, second]",
         ].join("\n"),
         {
-          [id]: [
+          "lying-gateway-llm": [
             TestLLM.failAfter(
               new AIError({
                 reason: new InvalidRequestError({ message: "This model does not support tools" }),
@@ -523,7 +541,7 @@ describe("llm()", () => {
         },
       )
       expect(JSON.parse(result)).toEqual([{ n: 1 }, { n: 2 }])
-      const calls = (yield* h.llm.requests()).filter((request) => request.model.id === id)
+      const calls = (yield* h.llm.requests()).filter((request) => request.model.id === "lying-gateway-llm")
       // 1st call: initial tool request (400) + downgraded prompt-JSON retry; 2nd call: straight to prompt-JSON (latched).
       expect(calls).toHaveLength(3)
       expect(toolNames(calls[0]!)).toEqual(["respond"])
@@ -531,6 +549,51 @@ describe("llm()", () => {
       expect(calls[1]?.toolChoice).toBeUndefined()
       expect(calls[2]?.tools).toEqual([])
       expect(calls[2]?.toolChoice).toBeUndefined()
+    }),
+  )
+
+  e2e.live("falls back to prompt-JSON once without latching when a provider rejects a tool schema", () =>
+    Effect.gen(function* () {
+      const h = yield* harness({ "schema-picky-llm": { tools: true } })
+      const result = yield* h.run(
+        [
+          'const schema = { type: "object", properties: { n: { type: "integer" } }, required: ["n"], additionalProperties: false }',
+          'const first = await llm("First", { model: "test/schema-picky-llm", schema })',
+          'const second = await llm("Second", { model: "test/schema-picky-llm", schema })',
+          'const third = await llm("Third", { model: "test/schema-picky-llm", schema })',
+          "return [first, second, third]",
+        ].join("\n"),
+        {
+          "schema-picky-llm": [
+            TestLLM.failAfter(
+              new AIError({
+                reason: new InvalidRequestError({
+                  message: "tools[0].function.parameters: unsupported keyword 'patternProperties'",
+                }),
+              }),
+            ),
+            TestLLM.text('{"n": 1}', "fallback-1"),
+            TestLLM.failAfter(
+              new AIError({
+                reason: new InvalidRequestError({
+                  message: "'strict' is not supported with this model for function tools",
+                }),
+              }),
+            ),
+            TestLLM.text('{"n": 2}', "fallback-2"),
+            TestLLM.toolCall("call-3", "respond", { n: 3 }),
+          ],
+        },
+      )
+      expect(JSON.parse(result)).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }])
+      const calls = (yield* h.llm.requests()).filter((request) => request.model.id === "schema-picky-llm")
+      expect(calls).toHaveLength(5)
+      expect(toolNames(calls[0]!)).toEqual(["respond"])
+      expect(calls[1]?.tools).toEqual([])
+      // Not latched: subsequent calls still offer the output tool.
+      expect(toolNames(calls[2]!)).toEqual(["respond"])
+      expect(calls[3]?.tools).toEqual([])
+      expect(toolNames(calls[4]!)).toEqual(["respond"])
     }),
   )
 })

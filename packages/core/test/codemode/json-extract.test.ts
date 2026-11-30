@@ -74,4 +74,10 @@ describe("extractJson", () => {
     const proseOnly = extractJson("No JSON in this reply at all.")
     expect(Result.isFailure(proseOnly)).toBe(true)
   })
+
+  test("with balanced: false, accepts direct or fenced JSON but ignores prose-embedded spans", () => {
+    expect(extractJson('{"ok": true}', { balanced: false })).toEqual(Result.succeed({ ok: true }))
+    expect(extractJson('Done:\n```json\n["a"]\n```', { balanced: false })).toEqual(Result.succeed(["a"]))
+    expect(Result.isFailure(extractJson("Checked [1, 2, 3] and found two issues.", { balanced: false }))).toBe(true)
+  })
 })

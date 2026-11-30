@@ -61,9 +61,17 @@ export interface Input {
   readonly turns?: ReadonlyArray<Turn>
 }
 
-// In-memory latch per `providerID/modelID` when a provider rejects `tools` at runtime despite catalog metadata,
-// so parallel or subsequent calls go straight to prompt-JSON mode without repeating the failing 400.
-const toolsUnsupported = new Set<string>()
+// Location-scoped latch per `providerID/modelID` when a provider clearly rejects `tools` as unsupported at runtime,
+// so parallel or subsequent calls in the same Location skip the failing 400 without leaking state across Locations.
+const toolsUnsupportedByContext = new WeakMap<SessionContext.Interface, Set<string>>()
+
+const unsupportedToolsSet = (context: SessionContext.Interface) => {
+  const existing = toolsUnsupportedByContext.get(context)
+  if (existing !== undefined) return existing
+  const created = new Set<string>()
+  toolsUnsupportedByContext.set(context, created)
+  return created
+}
 
 type OutputPlan =
   | { readonly mode: "none" }
@@ -76,11 +84,15 @@ type OutputPlan =
       readonly modelKey: string
     }
 
-const planOutput = (input: Input, model: SessionRunnerModel.Resolved): OutputPlan => {
+const planOutput = (
+  input: Input,
+  model: SessionRunnerModel.Resolved,
+  unsupportedTools: ReadonlySet<string>,
+): OutputPlan => {
   if (input.output === undefined) return { mode: "none" }
   const rawSchema = input.rawOutput ?? input.output
   const modelKey = `${model.ref.providerID}/${model.ref.id}`
-  if (model.capabilities.tools === false || toolsUnsupported.has(modelKey)) return { mode: "prompt-json", rawSchema }
+  if (model.capabilities.tools === false || unsupportedTools.has(modelKey)) return { mode: "prompt-json", rawSchema }
   const modes = model.capabilities.toolChoice
   const choice = modes === undefined || modes.includes("tool") ? "named" : modes.includes("auto") ? "auto" : "omitted"
   return { mode: "tool", schema: input.output, rawSchema, choice, modelKey }
@@ -102,6 +114,7 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
   return yield* Effect.gen(function* () {
     yield* Plugin.awaitActivation
     const context = yield* SessionContext.Service
+    const unsupportedTools = unsupportedToolsSet(context)
     const outputNudge = SystemPart.make(`Return your answer by calling the \`${OUTPUT_TOOL}\` tool.`)
     const conversation = [
       ...(input.turns ?? []).map((turn) =>
@@ -129,7 +142,7 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
             input.model === undefined ? input.session : { ...input.session, model: input.model },
             { kind: "generate", agent },
           )
-          const plan = planOutput(input, model)
+          const plan = planOutput(input, model, unsupportedTools)
           const toolChoice = outputToolChoice(plan)
           const req = yield* context.request.generate({
             session: input.session,
@@ -148,7 +161,7 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
             input.model === undefined ? selection.session : { ...selection.session, model: input.model },
             { kind: "generate", agent: selection.agent.id },
           )
-          const plan = planOutput(input, model)
+          const plan = planOutput(input, model, unsupportedTools)
           const toolChoice = outputToolChoice(plan)
           const history = yield* SessionHistory.preview(
             database.db,
@@ -192,7 +205,7 @@ export const generate = Effect.fn("SessionGenerate.generate")(function* (input: 
       providerID: prepared.model.ref.providerID,
       modelID: prepared.model.ref.id,
     })
-    const sent = yield* send(llm, prepared.prepared, prepared.plan, outputNudge)
+    const sent = yield* send(llm, prepared.prepared, prepared.plan, outputNudge, unsupportedTools)
     const usage = SessionUsage.record(sent.response.usage, prepared.model.cost)
     yield* bus.publish(SessionEvent.UsageRecorded, { sessionID: prepared.session.id, source: "generate", ...usage })
     const call =
@@ -213,31 +226,33 @@ const send = (
   prepared: Pick<SessionModelRequest.Prepared, "request" | "options">,
   plan: OutputPlan,
   outputNudge: SystemPart,
+  unsupportedTools: Set<string>,
 ) => {
   const initial = llm.generate(prepared.request, prepared.options).pipe(ModelRetry.retry)
   if (plan.mode === "none") return initial.pipe(Effect.map((response) => ({ response, promptJson: false })))
   if (plan.mode === "prompt-json") return initial.pipe(Effect.map((response) => ({ response, promptJson: true })))
 
-  const sendPromptJson = Effect.suspend(() => {
-    toolsUnsupported.add(plan.modelKey)
-    return llm
-      .generate(
-        {
-          ...prepared.request,
-          tools: [],
-          toolChoice: undefined,
-          system: [
-            ...prepared.request.system.filter((part) => part !== outputNudge),
-            SystemPart.make(promptJsonInstruction(plan.rawSchema)),
-          ],
-        },
-        prepared.options,
-      )
-      .pipe(
-        ModelRetry.retry,
-        Effect.map((response) => ({ response, promptJson: true })),
-      )
-  })
+  const sendPromptJson = (latch: boolean) =>
+    Effect.suspend(() => {
+      if (latch) unsupportedTools.add(plan.modelKey)
+      return llm
+        .generate(
+          {
+            ...prepared.request,
+            tools: [],
+            toolChoice: undefined,
+            system: [
+              ...prepared.request.system.filter((part) => part !== outputNudge),
+              SystemPart.make(promptJsonInstruction(plan.rawSchema)),
+            ],
+          },
+          prepared.options,
+        )
+        .pipe(
+          ModelRetry.retry,
+          Effect.map((response) => ({ response, promptJson: true })),
+        )
+    })
 
   const sendAuto = llm
     .generate(
@@ -251,46 +266,59 @@ const send = (
     .pipe(
       ModelRetry.retry,
       Effect.map((response) => ({ response, promptJson: false })),
-      Effect.catchIf(isToolsRejected, () => sendPromptJson),
+      Effect.catchIf(isToolsUnsupported, () => sendPromptJson(true)),
+      Effect.catchIf(isToolSchemaRejected, () => sendPromptJson(false)),
     )
 
-  // Providers or gateways that reject tools at runtime downgrade to prompt-JSON and latch per model.
-  // Those that only accept tool_choice: "auto" reject named toolChoice (#45953) and fall back to "auto".
+  // Clear "tools unsupported" errors downgrade to prompt-JSON and latch for this Location.
+  // Tool-schema errors (e.g. rejected JSON Schema keywords or strict mode) fall back once without latching.
+  // Gateways that only accept tool_choice: "auto" reject named toolChoice (#45953) and fall back to "auto".
   const sendTool = initial.pipe(
     Effect.map((response) => ({ response, promptJson: false })),
-    Effect.catchIf(isToolsRejected, () => sendPromptJson),
+    Effect.catchIf(isToolsUnsupported, () => sendPromptJson(true)),
+    Effect.catchIf(isToolSchemaRejected, () => sendPromptJson(false)),
   )
   return plan.choice === "named" ? sendTool.pipe(Effect.catchIf(isToolChoiceRejected, () => sendAuto)) : sendTool
 }
 
-const TOOLS_REJECTED_PATTERNS = [
-  /(?:does not|doesn't|do not|don't|not|no|cannot|can't|un)\s*support(?:s|ed|ing)?[^\n]{0,40}\b(?:tools?|tool[_ ]?(?:use|calling)|functions?|function[_ ]?calling)\b/i,
-  /\b(?:tools?|tool[_ ]?(?:use|calling)|functions?|function[_ ]?calling)\b[^\n]{0,40}(?:not supported|unsupported|not allowed|not enabled|disabled|not available|invalid|unexpected|unknown)/i,
-  /(?:unknown|unexpected|unrecognized|unsupported)\s+(?:parameter|field|property)[^\n]{0,20}\b(?:tools?|functions?)\b/i,
+const TOOL_SCHEMA_HINT =
+  /\b(?:input_schema|json[_ ]?schema|schema|parameters|strict|patternProperties|additionalProperties)\b|\btools\s*(?:\[\d+\]|\.\d+)/i
+
+const TOOLS_UNSUPPORTED_PATTERNS = [
+  /(?:does not|doesn't|do not|don't|cannot|can't)\s+support\s+(?:tools?|tool[_ ]?(?:use|calling)|functions?|function[_ ]?calling)\b/i,
+  /\b(?:tools?|tool[_ ]?(?:use|calling)|functions?|function[_ ]?calling)\s+(?:is|are)?\s*(?:not supported|unsupported|not allowed|not enabled|disabled|not available)\b/i,
+  /(?:unknown|unexpected|unrecognized|unsupported)\s+(?:parameter|field|property)\s*[:'"`]?\s*(?:tools|functions)\b/i,
 ]
 
-const isToolsRejectedReason = (reason: AIError["reason"]): boolean => {
-  if (reason._tag === "UnsupportedOperation")
-    return (
-      /\btools?\b|\bfunction/i.test(`${reason.operation}\n${reason.message}`) &&
-      !/tool[_ ]?choice/i.test(`${reason.operation}\n${reason.message}`)
-    )
+const isToolsUnsupportedReason = (reason: AIError["reason"]): boolean => {
+  if (reason._tag === "UnsupportedOperation") {
+    const text = `${reason.operation}\n${reason.message}`
+    if (/tool[_ ]?choice/i.test(text) || TOOL_SCHEMA_HINT.test(text)) return false
+    return /\btools?\b|\bfunction/i.test(text)
+  }
   if (reason._tag !== "InvalidRequest") return false
-  if (reason.parameter === "tools" || reason.parameter === "functions") return true
   const text = `${reason.message}\n${reason.body ?? ""}`
-  if (/tool[_ ]?choice/i.test(text)) return false
-  return TOOLS_REJECTED_PATTERNS.some((pattern) => pattern.test(text))
+  if (/tool[_ ]?choice/i.test(text) || TOOL_SCHEMA_HINT.test(text)) return false
+  if (reason.parameter === "tools" || reason.parameter === "functions") return true
+  return TOOLS_UNSUPPORTED_PATTERNS.some((pattern) => pattern.test(text))
 }
 
-const isToolsRejected = (error: unknown): error is AIError =>
-  error instanceof AIError && isToolsRejectedReason(error.reason)
+const isToolsUnsupported = (error: unknown): error is AIError =>
+  error instanceof AIError && isToolsUnsupportedReason(error.reason)
+
+const isToolSchemaRejected = (error: unknown): error is AIError => {
+  if (!(error instanceof AIError) || error.reason._tag !== "InvalidRequest") return false
+  const text = `${error.reason.message}\n${error.reason.body ?? ""}`
+  if (/tool[_ ]?choice/i.test(text)) return false
+  return TOOL_SCHEMA_HINT.test(text) && /\b(?:tools?|function)\b/i.test(text)
+}
 
 const isToolChoiceRejected = (error: unknown): error is AIError => {
   if (!(error instanceof AIError)) return false
   if (error.reason._tag === "UnsupportedOperation")
     return (
       /tool[_ ]?choice/i.test(`${error.reason.operation}\n${error.reason.message}`) ||
-      !isToolsRejectedReason(error.reason)
+      !isToolsUnsupportedReason(error.reason)
     )
   if (error.reason._tag !== "InvalidRequest") return false
   if (error.reason.parameter === "tool_choice" || error.reason.parameter === "toolChoice") return true

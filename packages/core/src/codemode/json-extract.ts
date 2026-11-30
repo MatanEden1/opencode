@@ -3,13 +3,18 @@ import { Result } from "effect"
 const FENCE = /```(?:(json)\b[ \t]*\r?\n?|[ \t]*\r?\n)([\s\S]*?)```/gi
 const MAX_SPAN_ATTEMPTS = 64
 
+export interface ExtractJsonOptions {
+  /** Whether to scan prose for an outermost balanced `{ ... }` or `[ ... ]` span. Defaults to `true`. */
+  readonly balanced?: boolean
+}
+
 /**
  * Extracts and parses a single JSON value from model text without mutating or guessing broken JSON:
  * 1. Direct `JSON.parse` of the trimmed text.
  * 2. Last fenced ```json ... ``` (or bare ``` ... ```) code block.
- * 3. Outermost balanced `{ ... }` or `[ ... ]` span (respecting JSON strings and backslash escapes).
+ * 3. When `balanced` is not `false`, outermost balanced `{ ... }` or `[ ... ]` span (respecting JSON strings and escapes).
  */
-export function extractJson(text: string): Result.Result<unknown, string> {
+export function extractJson(text: string, options?: ExtractJsonOptions): Result.Result<unknown, string> {
   const trimmed = text.trim()
   if (trimmed.length === 0) return Result.fail("Empty response: expected JSON.")
 
@@ -19,7 +24,7 @@ export function extractJson(text: string): Result.Result<unknown, string> {
   const fenced = extractFenced(trimmed)
   if (fenced !== undefined && Result.isSuccess(fenced)) return fenced
 
-  const balanced = extractBalanced(trimmed)
+  const balanced = options?.balanced === false ? undefined : extractBalanced(trimmed)
   if (balanced !== undefined && Result.isSuccess(balanced)) return balanced
 
   if (fenced !== undefined) return fenced
