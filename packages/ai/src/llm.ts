@@ -84,8 +84,8 @@ export type LoopObjectEvent<T> = Exclude<LLMEvent, Finish> | (Finish & { readonl
 
 /**
  * Run one model call and return its assistant `message`, `usage` and `finish`. With `schema`, the model must answer
- * through a forced tool call decoded into `object`; in `message` that call becomes the JSON text of the answer, so the
- * message can go straight into the history.
+ * through a forced tool call decoded into `object`; in `message` that call becomes the JSON text of the answer and other
+ * client tool calls beside it are dropped, so the message can go straight into the history.
  */
 export function generate<const Model extends LanguageModel, S extends OutputSchema>(
   input: LLMRequestInput<Model> & { readonly schema: S },
@@ -160,7 +160,8 @@ export type LLMLoopInput<Model extends LanguageModel = LanguageModel> = Omit<Tex
  * hits the output token limit, or `until` returns `true`. Tool calls whose input is not valid JSON get an error result
  * so the model can retry. A forced `toolChoice` applies to the first step only. Each step is wrapped in `step-start` and `step-finish`, which carry its step index and usage; one `finish` ends
  * the loop with the final step's reason and `message` and the usage summed across steps. With `schema`, the model ends
- * by calling the hidden answer tool, decoded into `object` on the `finish`.
+ * by calling the hidden answer tool, decoded into `object` on the `finish`; tool calls made beside it are not run and
+ * are dropped from the final `message`.
  */
 export function loop<const Model extends LanguageModel, S extends OutputSchema>(
   input: LLMLoopInput<Model> & { readonly schema: S },
@@ -342,13 +343,16 @@ const prepare = (input: Input) => {
 const stepResult = (response: LLMResponse) => ResponseFold.result(response.message, response.usage, response.finish)
 
 // The answer tool's call becomes the JSON text a native JSON mode would have written, in the same place, so the
-// history holds the answer without a tool call that never gets a result.
+// history holds the answer without a tool call that never gets a result. Client calls made alongside it are never
+// run, so they are dropped for the same reason; provider-executed calls keep their in-message results.
 const answerAsText = (message: AssistantMessage) =>
   new AssistantMessage({
     ...message,
-    content: message.content.map((part) =>
-      part.type === "tool-call" && part.name === OBJECT_TOOL ? TextPart.make(encodeJson(part.input)) : part,
-    ),
+    content: message.content.flatMap((part): AssistantMessage["content"] => {
+      if (part.type !== "tool-call") return [part]
+      if (part.name === OBJECT_TOOL) return [TextPart.make(encodeJson(part.input))]
+      return part.providerExecuted === true ? [part] : []
+    }),
   })
 
 const decodeObject = (output: Tool, response: TextResponse) => {

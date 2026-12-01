@@ -339,4 +339,57 @@ describe("schema on ai.stream and ai.loop", () => {
       expect(yield* client.requests()).toHaveLength(1)
     }),
   )
+
+  scripted.effect("drops calls left unanswered beside the answer, so the loop's history replays", () =>
+    Effect.gen(function* () {
+      const client = yield* TestLLM.Test
+      yield* client.push(TestLLM.toolCall("call-1", "echo", { value: "Lyon" }))
+      yield* client.push(
+        TestLLM.toolCalls(
+          LLMEvent.toolCall({ id: "call-2", name: "echo", input: { value: "Paris" } }),
+          LLMEvent.toolCall({ id: "call-3", name: "generate_object", input: { city: "Paris" } }),
+        ),
+      )
+
+      const result = yield* ai.collect(ai.loop({ model, prompt: "Pick a city.", tools: [echo], schema: City }))
+
+      expect(result.object).toEqual({ city: "Paris" })
+      expect(result.message.content).toEqual([{ type: "text", text: '{"city":"Paris"}' }])
+      expect(result.steps.at(-1)?.message).toBe(result.message)
+      expect(result.messages.at(-1)).toBe(result.message)
+      const messages = [Message.user("Pick a city."), ...result.messages, Message.user("Why that one?")]
+
+      for (const target of [
+        OpenAI.configure({ apiKey: "test" }).chat("gpt-4o-mini"),
+        OpenAI.configure({ apiKey: "test" }).responses("gpt-5"),
+        Anthropic.configure({ apiKey: "test" }).model("claude-sonnet-4-5"),
+      ]) {
+        const body = encodeJson((yield* compileRequest(ai.request({ model: target, messages }))).body)
+        expect(body).toContain("call-1")
+        expect(body).not.toContain("call-2")
+        expect(body).not.toContain("generate_object")
+      }
+    }),
+  )
+
+  scripted.effect("keeps provider-executed calls beside the answer, with their results", () =>
+    Effect.gen(function* () {
+      const client = yield* TestLLM.Test
+      yield* client.push(
+        TestLLM.toolCalls(
+          LLMEvent.toolCall({ id: "call-1", name: "web_search", input: {}, providerExecuted: true }),
+          LLMEvent.toolResult({ id: "call-1", name: "web_search", result: { type: "json", value: [] } }),
+          LLMEvent.toolCall({ id: "call-2", name: "generate_object", input: { city: "Paris" } }),
+        ),
+      )
+
+      const result = yield* ai.collect(ai.loop({ model, prompt: "Pick a city.", tools: [echo], schema: City }))
+
+      expect(result.message.content).toEqual([
+        expect.objectContaining({ type: "tool-call", id: "call-1", providerExecuted: true }),
+        expect.objectContaining({ type: "tool-result", id: "call-1" }),
+        { type: "text", text: '{"city":"Paris"}' },
+      ])
+    }),
+  )
 })
