@@ -19579,12 +19579,25 @@
                 "resource": {
                   "type": "string"
                 },
+                "command": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 1,
+                  "description": "`mcp.use` only. Matches a local MCP server whose launch command equals this array element by element: same length, same order, no wildcards."
+                },
+                "url": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "`mcp.use` only. Matches a remote MCP server whose URL equals this string exactly, without wildcards."
+                },
                 "effect": {
                   "type": "string",
                   "enum": ["allow", "deny"]
                 }
               },
-              "required": ["action", "resource", "effect"],
+              "required": ["action", "effect"],
               "additionalProperties": false
             }
           },
@@ -20031,12 +20044,25 @@
                     "resource": {
                       "type": "string"
                     },
+                    "command": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 1,
+                      "description": "`mcp.use` only. Matches a local MCP server whose launch command equals this array element by element: same length, same order, no wildcards."
+                    },
+                    "url": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "`mcp.use` only. Matches a remote MCP server whose URL equals this string exactly, without wildcards."
+                    },
                     "effect": {
                       "type": "string",
                       "enum": ["allow", "deny"]
                     }
                   },
-                  "required": ["action", "resource", "effect"],
+                  "required": ["action", "effect"],
                   "additionalProperties": false
                 }
               }

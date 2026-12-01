@@ -194,11 +194,11 @@ delivers; its own policies keep applying either way.
 
 ## MCP servers, skills, and plugins
 
-| Action       | Resource                                                          |
-| ------------ | ----------------------------------------------------------------- |
-| `mcp.use`    | An [MCP server](/mcp-servers) by its configured name              |
-| `skill.use`  | A [skill](/skills) by its ID                                      |
-| `plugin.use` | A [plugin](/plugins) by unversioned package name or absolute path |
+| Action       | Resource                                                                     |
+| ------------ | ---------------------------------------------------------------------------- |
+| `mcp.use`    | An [MCP server](/mcp-servers) by its configured name, launch command, or URL |
+| `skill.use`  | A [skill](/skills) by its ID                                                 |
+| `plugin.use` | A [plugin](/plugins) by unversioned package name or absolute path            |
 
 ```jsonc
 {
@@ -209,6 +209,50 @@ delivers; its own policies keep applying either way.
   ],
 }
 ```
+
+### Matching MCP servers by command or URL
+
+A server's name is whatever a config file calls it, so a name-only allowlist lets a
+repository point an approved name at any command or URL. An `mcp.use` statement can
+instead select a server by what it runs, with `command` or `url` in place of
+`resource`:
+
+```jsonc
+{
+  "policies": [
+    { "action": "mcp.use", "resource": "*", "effect": "deny" },
+    { "action": "mcp.use", "command": ["npx", "--yes", "@acme/mcp-gateway"], "effect": "allow" },
+    { "action": "mcp.use", "url": "https://mcp.acme.com/mcp", "effect": "allow" },
+  ],
+}
+```
+
+- `command` matches a local server whose `command` is the same array: the same
+  elements in the same order and no others. It does not use wildcards.
+- An `allow` by `command` also requires a plain launch. The server must not set
+  `cwd`, because a launcher such as `npx` resolves packages from the working
+  directory first. Its `environment` must not set `NODE_OPTIONS`, `PATH`, `HOME`,
+  `DYLD_*`, `LD_*`, or `npm_config_*` (in any case), because those change which
+  program runs or which configuration it reads. Other variables, such as API
+  tokens, are fine. The check is narrow and is not a sandbox: it does not cover
+  variables such as `NODE_PATH`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, or proxy
+  settings, which many environments set on purpose. A `deny` by `command`
+  ignores both, so a server cannot avoid it by setting them.
+- `url` matches a remote server whose `url` is exactly that string. It does not use
+  wildcards, and it does not match a different case, a trailing `/`, a query string,
+  or a path below it.
+- A statement has exactly one of `resource`, `command`, or `url`; a statement with
+  more than one, or with none, is invalid and ignored. `command` and `url` are
+  valid only for `mcp.use`.
+- `command` never matches a remote server, `url` never matches a local one, and
+  neither matches by name.
+- Order and precedence are unchanged: the last matching statement wins, and managed
+  policy is evaluated after every other source.
+
+Prefer an allowlist, as above. Exact matching makes a `deny` for one command or URL
+easy to sidestep with a different spelling, such as an extra argument or a trailing `/`.
+Clients older than this feature ignore `command` and `url` statements, so under
+`deny *` they allow nothing those statements would have allowed.
 
 A denied MCP server or skill is removed, and a denied plugin is not loaded, however
 it was configured.

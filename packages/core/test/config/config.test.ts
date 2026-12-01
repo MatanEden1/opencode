@@ -543,7 +543,8 @@ describe("Config", () => {
               const statements = ManagedPolicy.statements(yield* config.entries())
               const deciding = (resource: string) =>
                 statements.findLast(
-                  (policy) => policy.action === "tool.use" && Wildcard.match(resource, policy.resource),
+                  (policy) =>
+                    policy.action === "tool.use" && "resource" in policy && Wildcard.match(resource, policy.resource),
                 )
               expect(deciding("shell:rm -rf")).toMatchObject({
                 effect: "deny",

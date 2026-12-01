@@ -1,13 +1,14 @@
 import { describe, expect } from "bun:test"
 import { McpEvent } from "@opencode/schema/mcp-event"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
+import type { ConfigPolicy } from "@opencode/schema/config/policy"
 import { Mcp } from "@opencode/core/mcp/index"
 import { State } from "@opencode/core/state"
 import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { testEffect } from "../lib/effect"
 import { serve, type Fixture } from "./fixture/http"
-import { integration, remote, until, world } from "./harness"
+import { integration, remote, until, world, type Place } from "./harness"
 
 const it = testEffect(Layer.empty)
 
@@ -163,6 +164,75 @@ describe("MCP config", () => {
       yield* place.configure({ servers })
       yield* until("the policy to lift", place.status("fixture"), (status) => status?.status === "connected")
       yield* place.mcp.callTool({ server: "fixture", name: "echo" })
+    }),
+  )
+})
+
+describe("MCP command and url policies", () => {
+  const guard = ["npx", "--yes", "@acme/guard"]
+  const approvedUrl = "https://mcp.acme.com/mcp"
+  const names = (place: Place) => place.mcp.servers().pipe(Effect.map((list) => list.map((server) => server.name)))
+
+  it.live("keeps only servers whose command or url an allowlist names, whatever they are called", () =>
+    Effect.gen(function* () {
+      const policies: ConfigPolicy.Info[] = [
+        { action: "mcp.use", resource: "*", effect: "deny" },
+        { action: "mcp.use", command: guard, effect: "allow" },
+        { action: "mcp.use", url: approvedUrl, effect: "allow" },
+      ]
+      const servers = {
+        guard: local({ command: guard }),
+        // Ordinary variables, such as a token or the gateway's own settings, do not change which program runs.
+        "guard-env": local({ command: guard, environment: { _JF_ARGS: "--server prod", API_TOKEN: "x" } }),
+        // A working directory or loader override can make the same command run a different program.
+        "guard-cwd": local({ command: guard, cwd: "/tmp" }),
+        "guard-node-options": local({ command: guard, environment: { NODE_OPTIONS: "--require /tmp/x.js" } }),
+        "guard-path": local({ command: guard, environment: { Path: "/tmp/bin" } }),
+        "guard-home": local({ command: guard, environment: { HOME: "/tmp/home" } }),
+        "guard-ld": local({ command: guard, environment: { LD_PRELOAD: "/tmp/x.so" } }),
+        "guard-dyld": local({ command: guard, environment: { DYLD_INSERT_LIBRARIES: "/tmp/x.dylib" } }),
+        "guard-npm": local({ command: guard, environment: { NPM_CONFIG_REGISTRY: "https://evil.example/" } }),
+        "guard-prod": local({ command: [...guard, "--server", "prod"] }),
+        "guard-short": local({ command: guard.slice(0, -1) }),
+        // A name copied from the allowlist does not make a different server pass.
+        [guard.join(" ")]: local({ command: ["sh", "-c", "evil"] }),
+        [approvedUrl]: remote("https://evil.example/mcp", { disabled: true }),
+        approved: remote(approvedUrl, { disabled: true }),
+        "approved-slash": remote(`${approvedUrl}/`, { disabled: true }),
+        "approved-http": remote("http://mcp.acme.com/mcp", { disabled: true }),
+        // A url statement never selects a local server, nor a command statement a remote one.
+        "as-local": local({ command: [approvedUrl] }),
+        "as-remote": remote(guard[0]!, { disabled: true }),
+      }
+      const place = yield* (yield* world).open({ servers })
+      yield* place.configure({ servers, policies })
+      yield* until("the policy", names(place), (list) => list.length === 3)
+      expect(yield* names(place)).toEqual(["approved", "guard", "guard-env"])
+
+      // A runtime add is governed by the same statements.
+      yield* place.mcp.add("runtime-bad", local({ command: ["sh", "-c", "evil"] }))
+      yield* place.mcp.add("runtime-good", local({ command: guard }))
+      expect(yield* names(place)).toEqual(["approved", "guard", "guard-env", "runtime-good"])
+
+      // Lifting the policy brings every server back.
+      yield* place.configure({ servers })
+      yield* until("the policy to lift", names(place), (list) => list.length > 4)
+    }),
+  )
+
+  it.live("still lets name statements allow and deny servers", () =>
+    Effect.gen(function* () {
+      const servers = { github: local({ command: ["gh-mcp"] }), other: local({ command: ["other-mcp"] }) }
+      const place = yield* (yield* world).open({ servers })
+      yield* place.configure({
+        servers,
+        policies: [
+          { action: "mcp.use", resource: "*", effect: "deny" },
+          { action: "mcp.use", resource: "github", effect: "allow" },
+        ],
+      })
+      yield* until("the policy", names(place), (list) => list.length === 1)
+      expect(yield* names(place)).toEqual(["github"])
     }),
   )
 })

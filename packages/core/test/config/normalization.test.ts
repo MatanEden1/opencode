@@ -86,6 +86,32 @@ describe("ConfigNormalize", () => {
     ])
   })
 
+  test("drops an invalid mcp.use selector without losing the other policies", () => {
+    const valid = [
+      { action: "mcp.use", effect: "deny", resource: "*" },
+      { action: "mcp.use", effect: "allow", command: ["acme-mcp"] },
+      { action: "mcp.use", effect: "allow", url: "https://mcp.acme.com/mcp" },
+    ] as const
+    const result = normalized({
+      policies: [
+        valid[0],
+        { action: "mcp.use", effect: "allow", resource: "github", command: ["gh"] },
+        valid[1],
+        { action: "mcp.use", effect: "allow" },
+        { action: "mcp.use", effect: "allow", command: [] },
+        { action: "skill.use", effect: "deny", url: "https://mcp.acme.com/mcp" },
+        valid[2],
+      ],
+    })
+    expect(Schema.decodeUnknownSync(Info)(result.encoded).policies).toEqual(valid)
+    expect(result.diagnostics.map((diagnostic) => diagnostic.path)).toEqual([
+      ["policies", "1"],
+      ["policies", "3"],
+      ["policies", "4"],
+      ["policies", "5"],
+    ])
+  })
+
   test("rejects every non-object root with one root diagnostic", () => {
     for (const input of [null, [], "config", true, 1]) {
       expect(ConfigNormalize.normalize(input)).toEqual({
