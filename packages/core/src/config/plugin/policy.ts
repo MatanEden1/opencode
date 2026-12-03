@@ -86,8 +86,8 @@ export const Plugin = define({
     })
     yield* ctx.mcp.transform((servers) => {
       const statements = policies()
-      for (const [name] of servers.list()) {
-        if (ManagedPolicy.decision(statements, "mcp.use", name) === "deny") servers.remove(name)
+      for (const [name, server] of servers.list()) {
+        if (ManagedPolicy.mcpDecision(statements, name, server) === "deny") servers.remove(name)
       }
     })
     yield* ctx.skill.transform((skills) => {
@@ -104,6 +104,7 @@ export const Plugin = define({
             statements.findLast(
               (policy) =>
                 policy.action === "tool.use" &&
+                "resource" in policy &&
                 Wildcard.match(
                   `${event.action}:${resource}`,
                   policy.resource,

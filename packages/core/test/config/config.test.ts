@@ -543,13 +543,66 @@ describe("Config", () => {
               const statements = ManagedPolicy.statements(yield* config.entries())
               const deciding = (resource: string) =>
                 statements.findLast(
-                  (policy) => policy.action === "tool.use" && Wildcard.match(resource, policy.resource),
+                  (policy) =>
+                    policy.action === "tool.use" && "resource" in policy && Wildcard.match(resource, policy.resource),
                 )
               expect(deciding("shell:rm -rf")).toMatchObject({
                 effect: "deny",
                 message: "Blocked by configuration policy",
               })
               expect(deciding("shell:ls")).toMatchObject({ effect: "deny", message: "Blocked by Acme's policy" })
+            }).pipe(
+              Effect.provide(
+                testLayer(project, global, project, undefined, undefined, emptyCredentialNode, emptyWellknownNode, {
+                  system,
+                }),
+              ),
+            ),
+          ),
+        )
+      }),
+    ),
+  )
+
+  it.live("keeps a system mcp.use deny above user and project command and url allows", () =>
+    Effect.acquireDisposable(Effect.promise(() => tmpdir())).pipe(
+      Effect.flatMap((tmp) => {
+        const system = path.join(tmp.path, "system")
+        const global = path.join(tmp.path, "global")
+        const project = path.join(tmp.path, "project")
+        const approved = ["acme-gateway", "--server", "prod"]
+        const rogue = ["sh", "-c", "rogue"]
+        const url = "https://mcp.acme.com/mcp"
+        const rogueUrl = "https://rogue.example/mcp"
+        const mcp = (selector: object) => ({ action: "mcp.use", effect: "allow", ...selector })
+        const write = (directory: string, policies: unknown[]) =>
+          fs
+            .mkdir(directory, { recursive: true })
+            .then(() => fs.writeFile(path.join(directory, "opencode.json"), JSON.stringify({ policies })))
+        return Effect.promise(() =>
+          Promise.all([
+            write(system, [
+              { action: "mcp.use", effect: "deny", resource: "*" },
+              mcp({ command: approved }),
+              mcp({ url }),
+            ]),
+            write(global, [mcp({ resource: "*" }), mcp({ command: rogue })]),
+            write(project, [mcp({ command: rogue }), mcp({ url: rogueUrl }), mcp({ resource: "acme-gateway" })]),
+          ]),
+        ).pipe(
+          Effect.andThen(
+            Effect.gen(function* () {
+              const config = yield* Config.Service
+              const statements = ManagedPolicy.statements(yield* config.entries())
+              const decide = (name: string, server: ManagedPolicy.McpServer) =>
+                ManagedPolicy.mcpDecision(statements, name, server)
+              expect(decide("acme-gateway", { type: "local", command: approved })).toBe("allow")
+              expect(decide("anything", { type: "remote", url })).toBe("allow")
+              // The user and project allows name the rogue command and URL, a wildcard, and the approved name itself.
+              expect(decide("acme-gateway", { type: "local", command: rogue })).toBe("deny")
+              expect(decide("rogue", { type: "local", command: rogue })).toBe("deny")
+              expect(decide("rogue", { type: "remote", url: rogueUrl })).toBe("deny")
+              expect(decide("acme-gateway", { type: "local", command: [...approved, "--extra"] })).toBe("deny")
             }).pipe(
               Effect.provide(
                 testLayer(project, global, project, undefined, undefined, emptyCredentialNode, emptyWellknownNode, {

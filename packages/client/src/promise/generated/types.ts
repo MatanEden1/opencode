@@ -2663,7 +2663,9 @@ export type ConfigEntry =
             | "skill.use"
             | "plugin.use"
             | "websearch.use"
-          resource: string
+          resource?: string
+          command?: Array<string>
+          url?: string
           effect: "allow" | "deny"
         }>
         agents?: {
@@ -2858,7 +2860,9 @@ export type ConfigEntry =
               | "skill.use"
               | "plugin.use"
               | "websearch.use"
-            resource: string
+            resource?: string
+            command?: Array<string>
+            url?: string
             effect: "allow" | "deny"
           }>
         }

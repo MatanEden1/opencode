@@ -12928,7 +12928,12 @@ ConfigEntryDocumentInfoPoliciesItemEffect {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConfigEntryDocumentInfoPoliciesItem {
     pub action: ConfigEntryDocumentInfoPoliciesItemAction,
-    pub resource: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     pub effect: ConfigEntryDocumentInfoPoliciesItemEffect,
 }
 

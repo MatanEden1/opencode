@@ -76,6 +76,67 @@ describe("Config.Entry", () => {
     expect(config.experimental?.policies).toEqual([{ action: "plugin.use", resource: "local", effect: "deny" }])
   })
 
+  test("round-trips mcp.use statements that select by command or url", () => {
+    const input = {
+      policies: [
+        { action: "mcp.use", resource: "*", effect: "deny" },
+        { action: "mcp.use", command: ["npx", "--yes", "@acme/guard"], effect: "allow" },
+        { action: "mcp.use", url: "https://mcp.acme.com/mcp", effect: "allow" },
+      ],
+    } as const
+    expect(Schema.encodeSync(Config.Info)(Schema.decodeUnknownSync(Config.Info)(input))).toEqual(input)
+  })
+
+  test("requires exactly one of resource, command, or url", () => {
+    const decode = Schema.decodeUnknownSync(ConfigPolicy.Info)
+    const effect = "allow"
+    for (const policy of [
+      { action: "mcp.use", resource: "github", command: ["gh"], effect },
+      { action: "mcp.use", resource: "github", url: "https://a.example/mcp", effect },
+      { action: "mcp.use", command: ["gh"], url: "https://a.example/mcp", effect },
+      { action: "mcp.use", resource: "github", command: ["gh"], url: "https://a.example/mcp", effect },
+      { action: "mcp.use", effect },
+    ])
+      expect(() => decode(policy)).toThrow()
+  })
+
+  test("rejects empty command and url, and selectors outside mcp.use", () => {
+    const decode = Schema.decodeUnknownSync(ConfigPolicy.Info)
+    const effect = "allow"
+    expect(() => decode({ action: "mcp.use", command: [], effect })).toThrow()
+    expect(() => decode({ action: "mcp.use", url: "", effect })).toThrow()
+    expect(() => decode({ action: "mcp.use", command: [1], effect })).toThrow()
+    for (const action of ["provider.use", "tool.use", "skill.use", "plugin.use", "websearch.use", "integration.use"]) {
+      expect(() => decode({ action, command: ["gh"], effect })).toThrow()
+      expect(() => decode({ action, url: "https://a.example/mcp", effect })).toThrow()
+      expect(() => decode({ action, effect })).toThrow()
+    }
+  })
+
+  test("names what is wrong when a statement has the wrong selectors", () => {
+    const decode = Schema.decodeUnknownSync(ConfigPolicy.Info)
+    expect(() => decode({ action: "tool.use", resource: "shell:*", command: ["gh"], effect: "deny" })).toThrow(
+      "Only mcp.use can select by command or url",
+    )
+    expect(() => decode({ action: "tool.use", url: "https://a.example/mcp", effect: "deny" })).toThrow(
+      "Only mcp.use can select by command or url",
+    )
+    expect(() => decode({ action: "tool.use", effect: "deny" })).toThrow("A policy other than mcp.use needs a resource")
+    expect(() => decode({ action: "mcp.use", resource: "gh", command: ["gh"], effect: "deny" })).toThrow(
+      "A policy needs exactly one of resource, command, or url",
+    )
+  })
+
+  test("keeps command and url statements out of the legacy integration.use conversion", () => {
+    const decode = Schema.decodeUnknownSync(ConfigPolicy.Info)
+    expect(() => decode({ action: "integration.use", command: ["mcp:gh"], effect: "deny" })).toThrow()
+    expect(decode({ action: "integration.use", resource: "mcp:gh", effect: "deny" })).toEqual({
+      action: "mcp.use",
+      resource: "gh",
+      effect: "deny",
+    })
+  })
+
   test("accepts directory-only worktree config and omits it when absent", () => {
     const decode = Schema.decodeUnknownSync(Config.Info)
     const input = { worktree: { directory: "../worktrees" } }

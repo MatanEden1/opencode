@@ -2740,7 +2740,9 @@ describe("OpencodePlugin with a Console config", () => {
                   organization: document.organization,
                   providers: Object.keys(document.info.providers ?? {}),
                   mcp: Object.keys(document.info.mcp?.servers ?? {}),
-                  policies: document.info.policies?.map((policy) => policy.resource),
+                  policies: document.info.policies?.map((policy) =>
+                    "resource" in policy ? policy.resource : undefined,
+                  ),
                   websearch: document.info.websearch && String(document.info.websearch.provider),
                 },
             ),

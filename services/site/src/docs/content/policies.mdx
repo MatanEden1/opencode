@@ -194,11 +194,11 @@ delivers; its own policies keep applying either way.
 
 ## MCP servers, skills, and plugins
 
-| Action       | Resource                                                          |
-| ------------ | ----------------------------------------------------------------- |
-| `mcp.use`    | An [MCP server](/mcp-servers) by its configured name              |
-| `skill.use`  | A [skill](/skills) by its ID                                      |
-| `plugin.use` | A [plugin](/plugins) by unversioned package name or absolute path |
+| Action       | Resource                                                                     |
+| ------------ | ---------------------------------------------------------------------------- |
+| `mcp.use`    | An [MCP server](/mcp-servers) by its configured name, launch command, or URL |
+| `skill.use`  | A [skill](/skills) by its ID                                                 |
+| `plugin.use` | A [plugin](/plugins) by unversioned package name or absolute path            |
 
 ```jsonc
 {
@@ -209,6 +209,63 @@ delivers; its own policies keep applying either way.
   ],
 }
 ```
+
+### Matching MCP servers by command or URL
+
+A server's name is whatever a config file calls it, so a name-only allowlist lets a
+repository point an approved name at any command or URL. An `mcp.use` statement can
+instead select a server by what it runs, with `command` or `url` in place of
+`resource`:
+
+```jsonc
+{
+  "policies": [
+    { "action": "mcp.use", "resource": "*", "effect": "deny" },
+    { "action": "mcp.use", "command": ["npx", "--yes", "@acme/mcp-gateway@1.2.3"], "effect": "allow" },
+    { "action": "mcp.use", "url": "https://mcp.acme.com/mcp", "effect": "allow" },
+  ],
+}
+```
+
+- `command` matches a local server whose `command` is the same array: the same
+  elements in the same order and no others. It does not use wildcards.
+- An `allow` by `command` also requires a plain launch. The server must not set
+  `cwd`, and its `environment` must not set `NODE_OPTIONS`, `PATH`, `HOME`,
+  `USERPROFILE`, `DYLD_*`, `LD_*`, or `npm_config_*` (in any case), because those
+  send a launch to another directory or configuration, or change which program
+  runs. Other variables, such as API tokens, are fine. A `deny` by `command`
+  ignores both, so a server cannot avoid it by setting them.
+- Matching the command does not pin which program runs. A server that omits `cwd`
+  still starts in the workspace directory, so a repository can influence a launcher
+  such as `npx` through a committed `node_modules/` or `.npmrc`, and a relative
+  command such as `./server` runs whatever the repository has there. Allow commands
+  that use an absolute path or a version-pinned package, such as
+  `@acme/mcp-gateway@1.2.3`, with `--registry` where it applies.
+- The variable check is narrow and is not a sandbox. It does not cover `NODE_PATH`,
+  `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, or proxy settings, which many
+  environments set on purpose. It also does not cover the variables of other
+  launchers: `PYTHON*`, `UV_*`, `PIP_*`, `BUN_*`, `JAVA_TOOL_OPTIONS`, and
+  `BASH_ENV` when the command is a shell.
+- `url` matches a remote server whose `url` is exactly that string. It does not use
+  wildcards, and it does not match a different case, a trailing `/`, a query string,
+  or a path below it.
+- A statement has exactly one of `resource`, `command`, or `url`; a statement with
+  more than one, or with none, is invalid and ignored. `command` and `url` are
+  valid only for `mcp.use`.
+- `command` never matches a remote server, `url` never matches a local one, and
+  neither matches by name.
+- Order and precedence are unchanged: the last matching statement wins, and managed
+  policy is evaluated after every other source.
+
+Prefer an allowlist, as above. Exact matching makes a `deny` for one command or URL
+easy to sidestep with a different spelling, such as an extra argument or a trailing `/`.
+Clients older than this feature treat `command` and `url` statements differently
+by source. In a local or managed config file they ignore the statement, whether it
+allows or denies, so under `deny *` they allow nothing it would have allowed, and a
+`deny` by `command` has no effect. In a Console policy the whole `policies` array
+fails to decode, so that Console config fails to load on those clients, and a client
+with no earlier copy of it applies none of that organization's policies. Do not send
+`command` or `url` statements through the Console until older clients have aged out.
 
 A denied MCP server or skill is removed, and a denied plugin is not loaded, however
 it was configured.

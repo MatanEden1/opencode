@@ -1387,7 +1387,9 @@ declare module "opencode:plugin" {
     permissions?: PermissionRuleset
     policies?: Array<{
       action: "provider.use" | "tool.use" | "integration.connect" | "integration.use" | "mcp.use" | "skill.use" | "plugin.use" | "websearch.use"
-      resource: string
+      resource?: string
+      command?: string[]
+      url?: string
       effect: "allow" | "deny"
     }>
     agents?: Record<string, ConfigAgentEncoded>
@@ -1476,7 +1478,9 @@ declare module "opencode:plugin" {
       location_idle_timeout?: string | false
       policies?: Array<{
         action: "provider.use" | "tool.use" | "integration.connect" | "integration.use" | "mcp.use" | "skill.use" | "plugin.use" | "websearch.use"
-        resource: string
+        resource?: string
+        command?: string[]
+        url?: string
         effect: "allow" | "deny"
       }>
     }

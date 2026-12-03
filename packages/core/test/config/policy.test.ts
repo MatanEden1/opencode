@@ -1,9 +1,10 @@
-import { describe, expect } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import { Document, Event, Info, type Entry } from "@opencode/schema/config"
 import { ConfigPolicy } from "@opencode/schema/config/policy"
 import { Permission } from "@opencode/schema/permission"
 import { Config } from "@opencode/core/config"
 import { Integration } from "@opencode/core/integration"
+import { ManagedPolicy } from "@opencode/core/managed-policy"
 import { ConfigPolicyPlugin } from "@opencode/core/config/plugin/policy"
 import { Bus } from "@opencode/core/bus"
 import { Plugin } from "@opencode/core/plugin"
@@ -437,4 +438,176 @@ describe("integration policy", () => {
       ])
     }),
   )
+})
+
+describe("ManagedPolicy.mcpDecision", () => {
+  const mcp = (effect: ConfigPolicy.Effect, selector: { resource: string } | { command: string[] } | { url: string }) =>
+    Schema.decodeUnknownSync(ConfigPolicy.Info)({ action: "mcp.use", effect, ...selector })
+  const guard = ["npx", "--yes", "--registry", "https://registry.acme.com/npm/", "@acme/guard"]
+  const local = (command: string[], fields: { cwd?: string; environment?: Record<string, string> } = {}) =>
+    ({ type: "local", command, ...fields }) as const
+  const remote = (url: string) => ({ type: "remote", url }) as const
+
+  test("allows a local server only when its whole command array matches", () => {
+    const policies = [mcp("deny", { resource: "*" }), mcp("allow", { command: guard })]
+    expect(ManagedPolicy.mcpDecision(policies, "any-name", local(guard))).toBe("allow")
+    expect(ManagedPolicy.mcpDecision(policies, "any-name", local([...guard, "--server", "prod"]))).toBe("deny")
+    expect(ManagedPolicy.mcpDecision(policies, "any-name", local(guard.slice(0, -1)))).toBe("deny")
+    expect(ManagedPolicy.mcpDecision(policies, "any-name", local([...guard].reverse()))).toBe("deny")
+    expect(ManagedPolicy.mcpDecision(policies, "any-name", local([guard.join(" ")]))).toBe("deny")
+    expect(ManagedPolicy.mcpDecision(policies, "any-name", local([]))).toBe("deny")
+  })
+
+  test("ignores environment variables that do not change what a command runs", () => {
+    const policies = [mcp("deny", { resource: "*" }), mcp("allow", { command: guard })]
+    const environment = {
+      _JF_ARGS: "--server prod",
+      API_TOKEN: "secret",
+      NODE_ENV: "production",
+      PATHEXT: ".exe",
+      HOMEBREW_CACHE: "/x",
+    }
+    expect(ManagedPolicy.mcpDecision(policies, "x", local(guard, { environment }))).toBe("allow")
+    expect(ManagedPolicy.mcpDecision(policies, "x", local(guard, { environment: {} }))).toBe("allow")
+  })
+
+  test("rejects a command match when the server sets a working directory", () => {
+    const policies = [mcp("deny", { resource: "*" }), mcp("allow", { command: guard })]
+    for (const cwd of ["/tmp/project", ".", "", "node_modules"])
+      expect(ManagedPolicy.mcpDecision(policies, "x", local(guard, { cwd }))).toBe("deny")
+  })
+
+  test("rejects a command match when the environment overrides loaders or paths, whatever the case", () => {
+    const policies = [mcp("deny", { resource: "*" }), mcp("allow", { command: guard })]
+    for (const key of [
+      "NODE_OPTIONS",
+      "node_options",
+      "PATH",
+      "Path",
+      "path",
+      "HOME",
+      "home",
+      "Home",
+      "USERPROFILE",
+      "userprofile",
+      "UserProfile",
+      "DYLD_INSERT_LIBRARIES",
+      "dyld_library_path",
+      "LD_PRELOAD",
+      "ld_library_path",
+      "npm_config_registry",
+      "NPM_CONFIG_USERCONFIG",
+    ])
+      expect(
+        ManagedPolicy.mcpDecision(policies, "x", local(guard, { environment: { [key]: "x", _JF_ARGS: "y" } })),
+      ).toBe("deny")
+  })
+
+  test("applies the launch restrictions to command allows only", () => {
+    const hardened = {
+      cwd: "/tmp",
+      environment: { PATH: "/tmp/bin", NODE_OPTIONS: "--inspect", HOME: "/tmp/home", USERPROFILE: "C:\\Users\\x" },
+    }
+    // Name statements are unaffected.
+    expect(
+      ManagedPolicy.mcpDecision(
+        [mcp("deny", { resource: "*" }), mcp("allow", { resource: "x" })],
+        "x",
+        local(guard, hardened),
+      ),
+    ).toBe("allow")
+    // A deny by command keeps matching, so setting a working directory or variables cannot dodge it.
+    expect(ManagedPolicy.mcpDecision([mcp("deny", { command: guard })], "x", local(guard, hardened))).toBe("deny")
+    expect(
+      ManagedPolicy.mcpDecision(
+        [mcp("allow", { command: guard }), mcp("deny", { command: guard })],
+        "x",
+        local(guard, hardened),
+      ),
+    ).toBe("deny")
+  })
+
+  test("compares command elements literally, without wildcards", () => {
+    const policies = [mcp("deny", { resource: "*" }), mcp("allow", { command: ["npx", "@acme/*"] })]
+    expect(ManagedPolicy.mcpDecision(policies, "x", local(["npx", "@acme/guard"]))).toBe("deny")
+    expect(ManagedPolicy.mcpDecision(policies, "x", local(["npx", "@acme/*"]))).toBe("allow")
+  })
+
+  test("allows a remote server only when its URL is the exact string", () => {
+    const url = "https://mcp.acme.com/mcp"
+    const policies = [mcp("deny", { resource: "*" }), mcp("allow", { url })]
+    expect(ManagedPolicy.mcpDecision(policies, "any-name", remote(url))).toBe("allow")
+    for (const other of [
+      `${url}/`,
+      `${url}/readonly`,
+      `${url}?x=1`,
+      "https://MCP.acme.com/mcp",
+      "http://mcp.acme.com/mcp",
+    ])
+      expect(ManagedPolicy.mcpDecision(policies, "any-name", remote(other))).toBe("deny")
+    expect(
+      ManagedPolicy.mcpDecision(
+        [mcp("deny", { resource: "*" }), mcp("allow", { url: "https://*.acme.com/mcp" })],
+        "x",
+        remote(url),
+      ),
+    ).toBe("deny")
+  })
+
+  test("keeps command and url statements from selecting the other kind of server", () => {
+    const url = "https://mcp.acme.com/mcp"
+    const policies = [mcp("deny", { resource: "*" }), mcp("allow", { command: ["acme-mcp"] }), mcp("allow", { url })]
+    expect(ManagedPolicy.mcpDecision(policies, "x", remote("acme-mcp"))).toBe("deny")
+    expect(ManagedPolicy.mcpDecision(policies, "x", local([url]))).toBe("deny")
+  })
+
+  test("never selects by name through a command or url statement", () => {
+    const url = "https://mcp.acme.com/mcp"
+    const policies = [mcp("deny", { resource: "*" }), mcp("allow", { command: ["acme-mcp"] }), mcp("allow", { url })]
+    // A user-chosen name equal to the approved command or URL buys nothing.
+    expect(ManagedPolicy.mcpDecision(policies, "acme-mcp", local(["evil"]))).toBe("deny")
+    expect(ManagedPolicy.mcpDecision(policies, url, remote("https://evil.example/mcp"))).toBe("deny")
+    // The same goes for a server of the other kind.
+    expect(ManagedPolicy.mcpDecision(policies, "acme-mcp", remote("https://evil.example/mcp"))).toBe("deny")
+    expect(ManagedPolicy.mcpDecision(policies, url, local(["evil"]))).toBe("deny")
+  })
+
+  test("still selects by name through resource statements", () => {
+    const policies = [
+      mcp("deny", { resource: "*" }),
+      mcp("allow", { resource: "github" }),
+      mcp("allow", { resource: "corp-*" }),
+    ]
+    expect(ManagedPolicy.mcpDecision(policies, "github", local(["anything"]))).toBe("allow")
+    expect(ManagedPolicy.mcpDecision(policies, "corp-wiki", remote("https://anywhere.example"))).toBe("allow")
+    expect(ManagedPolicy.mcpDecision(policies, "gh", local(["anything"]))).toBe("deny")
+    expect(ManagedPolicy.mcpDecision([], "gh", local(["anything"]))).toBe("allow")
+  })
+
+  test("lets the last matching statement win across selector kinds", () => {
+    const url = "https://mcp.acme.com/mcp"
+    expect(ManagedPolicy.mcpDecision([mcp("allow", { url }), mcp("deny", { resource: "*" })], "x", remote(url))).toBe(
+      "deny",
+    )
+    expect(
+      ManagedPolicy.mcpDecision(
+        [mcp("deny", { resource: "*" }), mcp("allow", { url }), mcp("deny", { url })],
+        "x",
+        remote(url),
+      ),
+    ).toBe("deny")
+    expect(
+      ManagedPolicy.mcpDecision(
+        [mcp("deny", { command: ["acme-mcp"] }), mcp("allow", { resource: "x" })],
+        "x",
+        local(["acme-mcp"]),
+      ),
+    ).toBe("allow")
+  })
+
+  test("ignores statements for other actions", () => {
+    const policies = [{ action: "skill.use", resource: "*", effect: "deny" } as const]
+    expect(ManagedPolicy.mcpDecision(policies, "x", local(["acme-mcp"]))).toBe("allow")
+    expect(ManagedPolicy.match([mcp("deny", { command: ["acme-mcp"] })], "mcp.use", "acme-mcp")).toBeUndefined()
+  })
 })

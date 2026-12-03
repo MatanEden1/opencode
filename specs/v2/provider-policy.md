@@ -31,6 +31,9 @@ Legacy integration.use statements with an mcp:, skill:, or plugin: prefix are
 converted to the matching *.use action when ConfigPolicy.Info decodes them.
 ```
 
+An mcp.use statement can carry `command` (a local server's exact launch command array) or `url` (a remote server's exact
+URL) in place of `resource`; a statement has exactly one of the three, and no other action accepts them.
+
 Provider configuration and provider policy remain separate:
 
 - `providers` describes endpoints, options, and model overrides.
