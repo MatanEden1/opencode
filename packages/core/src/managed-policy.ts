@@ -50,15 +50,16 @@ export type McpServer =
     }
   | { readonly type: "remote"; readonly url: string }
 
-// Variables that change which program a launcher such as `npx` runs, or where it looks (`HOME` for a user `.npmrc`),
-// without changing the command.
+// Variables that change which program a launcher such as `npx` runs, or where it looks (`HOME` and `USERPROFILE` for a
+// user `.npmrc`), without changing the command.
 // Compared without case, since Windows environment names ignore it.
-const loaderOverride = /^(?:node_options|path|home|dyld_.*|ld_.*|npm_config_.*)$/i
+const loaderOverride = /^(?:node_options|path|home|userprofile|dyld_.*|ld_.*|npm_config_.*)$/i
 
 /**
- * Whether a launch is plain enough to trust the command it names. A working directory can hold a stand-in for a package
- * the command resolves by name, and a loader or path variable can swap the program itself. Other variables, such as
- * API tokens, are the server's own business.
+ * Whether a launch leaves the command alone: no `cwd` moving it to another directory, and no loader, path or home
+ * variable swapping the program or its configuration. This does not pin which program runs. A server without a `cwd`
+ * still starts in the workspace, whose files a launcher such as `npx` can pick up. Other variables, such as API tokens,
+ * are the server's own business.
  */
 function plainLaunch(server: Extract<McpServer, { type: "local" }>) {
   return server.cwd === undefined && !Object.keys(server.environment ?? {}).some((key) => loaderOverride.test(key))

@@ -113,6 +113,20 @@ describe("Config.Entry", () => {
     }
   })
 
+  test("names what is wrong when a statement has the wrong selectors", () => {
+    const decode = Schema.decodeUnknownSync(ConfigPolicy.Info)
+    expect(() => decode({ action: "tool.use", resource: "shell:*", command: ["gh"], effect: "deny" })).toThrow(
+      "Only mcp.use can select by command or url",
+    )
+    expect(() => decode({ action: "tool.use", url: "https://a.example/mcp", effect: "deny" })).toThrow(
+      "Only mcp.use can select by command or url",
+    )
+    expect(() => decode({ action: "tool.use", effect: "deny" })).toThrow("A policy other than mcp.use needs a resource")
+    expect(() => decode({ action: "mcp.use", resource: "gh", command: ["gh"], effect: "deny" })).toThrow(
+      "A policy needs exactly one of resource, command, or url",
+    )
+  })
+
   test("keeps command and url statements out of the legacy integration.use conversion", () => {
     const decode = Schema.decodeUnknownSync(ConfigPolicy.Info)
     expect(() => decode({ action: "integration.use", command: ["mcp:gh"], effect: "deny" })).toThrow()

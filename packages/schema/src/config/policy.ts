@@ -80,19 +80,15 @@ const select = SchemaGetter.transformEffect(
       return Effect_.succeed({ action, command, effect })
     if (action === "mcp.use" && resource === undefined && command === undefined && url !== undefined)
       return Effect_.succeed({ action, url, effect })
-    return Effect_.fail(
-      new SchemaIssue.InvalidValue(
-        {
-          message:
-            action === "mcp.use"
-              ? "A policy needs exactly one of resource, command, or url"
-              : "A policy other than mcp.use needs a resource",
-        },
-        policy,
-      ),
-    )
+    return Effect_.fail(new SchemaIssue.InvalidValue({ message: invalid(policy) }, policy))
   },
 )
+
+function invalid(policy: typeof Written.Type) {
+  if (policy.action === "mcp.use") return "A policy needs exactly one of resource, command, or url"
+  if (policy.command !== undefined || policy.url !== undefined) return "Only mcp.use can select by command or url"
+  return "A policy other than mcp.use needs a resource"
+}
 
 export const Info = Written.pipe(
   Schema.decodeTo(Schema.toType(Decoded), { decode: select, encode: SchemaGetter.passthrough() }),

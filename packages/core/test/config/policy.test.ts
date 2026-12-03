@@ -488,6 +488,9 @@ describe("ManagedPolicy.mcpDecision", () => {
       "HOME",
       "home",
       "Home",
+      "USERPROFILE",
+      "userprofile",
+      "UserProfile",
       "DYLD_INSERT_LIBRARIES",
       "dyld_library_path",
       "LD_PRELOAD",
@@ -501,7 +504,10 @@ describe("ManagedPolicy.mcpDecision", () => {
   })
 
   test("applies the launch restrictions to command allows only", () => {
-    const hardened = { cwd: "/tmp", environment: { PATH: "/tmp/bin", NODE_OPTIONS: "--inspect", HOME: "/tmp/home" } }
+    const hardened = {
+      cwd: "/tmp",
+      environment: { PATH: "/tmp/bin", NODE_OPTIONS: "--inspect", HOME: "/tmp/home", USERPROFILE: "C:\\Users\\x" },
+    }
     // Name statements are unaffected.
     expect(
       ManagedPolicy.mcpDecision(

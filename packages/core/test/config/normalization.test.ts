@@ -112,6 +112,15 @@ describe("ConfigNormalize", () => {
     ])
   })
 
+  test("drops a mixed-selector deny instead of applying it", () => {
+    // Invalid statements are dropped with a diagnostic whatever their effect, so a deny with two selectors blocks nothing.
+    const result = normalized({
+      policies: [{ action: "mcp.use", effect: "deny", resource: "*", url: "https://mcp.acme.com/mcp" }],
+    })
+    expect(Schema.decodeUnknownSync(Info)(result.encoded).policies ?? []).toEqual([])
+    expect(result.diagnostics.map((diagnostic) => diagnostic.path)).toEqual([["policies", "0"]])
+  })
+
   test("rejects every non-object root with one root diagnostic", () => {
     for (const input of [null, [], "config", true, 1]) {
       expect(ConfigNormalize.normalize(input)).toEqual({
